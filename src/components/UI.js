@@ -82,7 +82,7 @@ export function LevelBadge({ level }) {
 
 // A soft colored message box: 'info' (green) or 'warn' (yellow)
 export function Notice({ children, tone = 'info' }) {
-  const bg = tone === 'warn' ? colors.amberSoft : colors.sageSoft;
+  const bg = tone === 'warn' ? colors.amberSoft : colors.card;
   return (
     <View style={[styles.notice, { backgroundColor: bg }]}>
       <Text style={type.small}>{children}</Text>
@@ -96,13 +96,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
     borderRadius: radius.md,
     padding: space.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
     marginBottom: space.md,
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   btn: {
-    borderRadius: radius.pill,
+    borderRadius: radius.md,
     paddingVertical: 14,
     paddingHorizontal: space.xl,
     alignItems: 'center',
@@ -110,22 +108,22 @@ const styles = StyleSheet.create({
     minHeight: 50,
   },
   btnPrimary: { backgroundColor: colors.accent },
-  btnGhost: { backgroundColor: colors.accentSoft },
+  btnGhost: { backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border },
   btnText: { fontSize: 16, fontWeight: '600' },
   chip: {
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: radius.pill,
-    backgroundColor: colors.card,
+    backgroundColor: colors.bg,
     borderWidth: 1,
     borderColor: colors.border,
     marginRight: space.sm,
   },
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { fontSize: 14, color: colors.ink, fontWeight: '500' },
-  track: { height: 10, backgroundColor: colors.border, borderRadius: radius.pill, overflow: 'hidden' },
+  track: { height: 6, backgroundColor: colors.border, borderRadius: radius.pill, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: radius.pill },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, alignSelf: 'flex-start' },
-  badgeText: { color: '#fff', fontWeight: '700', fontSize: 13 },
+  badgeText: { color: '#fff', fontWeight: '600', fontSize: 13 },
   notice: { borderRadius: radius.sm, padding: space.md, marginBottom: space.md },
 });
