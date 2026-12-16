@@ -21,7 +21,7 @@ Photos are analyzed on the device and never saved or uploaded.
 | Model training | TensorFlow / Keras, MobileNetV2 pre-trained on ImageNet |
 | Storage | AsyncStorage (on the phone only) |
 | Reminders | `expo-notifications` (local, no server) |
-| Tests | Node's built-in test runner (`npm test`) |
+| Tests | Planned for future work |
 
 ## How to run
 
@@ -37,7 +37,7 @@ Run the unit tests (Node 22 or newer, no phone needed):
 npm test
 ```
 
-There are 21 tests in `tests/`. They check the Skin Quiz scoring and the 70/30 photo + quiz blend. They also check the model input scaling and the product matching.
+Automated unit tests are planned for future work. They will check the Skin Quiz scoring, the 70/30 photo + quiz blend, the model input scaling and the product matching.
 
 ## How it works
 
@@ -62,7 +62,6 @@ src/state/AppContext.js     App state, saved on the device
 src/notifications.js        Daily AM/PM routine reminders
 src/components/UI.js        Shared buttons, cards, confidence bars
 assets/models/              Trained TFLite model
-tests/                      Unit tests (npm test)
 docs/screenshots/           App screenshots used in this README
 ```
 
