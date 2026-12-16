@@ -25,16 +25,12 @@ Photos are analyzed on the device and never saved or uploaded.
 
 ## How to run
 
-```
 npm install
 npx expo start --go
 ```
 Scan the QR code with the iPhone Camera to open the app in Expo Go. Expo Go can't load TensorFlow Lite. So the scan shows a labeled **demo mode** estimate. To run the real model, make a development build with `npx expo run:ios --device`. This needs Xcode.
 
-Run the unit tests (Node 22 or newer, no phone needed):
 
-```
-npm test
 ```
 
 Automated unit tests are planned for future work. They will check the Skin Quiz scoring, the 70/30 photo + quiz blend, the model input scaling and the product matching.
