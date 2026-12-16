@@ -23,13 +23,12 @@ Photos are analyzed on the device and never saved or uploaded.
 | Reminders | `expo-notifications` (local, no server) |
 | Tests | Planned for future work |
 
-## How to run
-
+```
 npm install
 npx expo start --go
 ```
-Scan the QR code with the iPhone Camera to open the app in Expo Go. Expo Go can't load TensorFlow Lite. So the scan shows a labeled **demo mode** estimate. To run the real model, make a development build with `npx expo run:ios --device`. This needs Xcode.
 
+Scan the QR code with the iPhone Camera to open the app in Expo Go. Expo Go can't load TensorFlow Lite. So the scan shows a labeled **demo mode** estimate. To run the real model, make a development build with `npx expo run:ios --device`. This needs Xcode.
 
 ```
 
