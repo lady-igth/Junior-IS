@@ -1,99 +1,148 @@
-// Content-based matching: compares the user's skin profile with each
-// product's attributes and returns a score plus human-readable reasons.
-import { PRODUCTS, CATEGORIES } from '../data/products';
+// Profile screen: shows the latest skin profile (acne level + skin type)
+// with confidence bars and scan history.
+import React from 'react';
+import { ScrollView, View, Text, StyleSheet, Pressable, Alert } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useApp } from '../state/AppContext';
+import { Button, Card, ConfidenceBar, LevelBadge, Notice, Screen } from '../components/UI';
+import { CONCERN_LABELS } from '../ml/config';
+import { colors, space, type, levelColor, cap } from '../theme';
 
-const DRYING = ['benzoyl peroxide', 'salicylic acid', 'adapalene'];
+const fmtDate = (iso) =>
+  new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
-export const WEIGHTS = {
-  skinType: 3, // product made for this skin type
-  concern: 4, // product targets the predicted acne level (scaled by probability)
-  actives: 1.5, // active ingredients when acne is likely
-  gentleBonus: 1, // sensitive users get a boost for gentle products
-  harshPenalty: 2.5, // - sensitive users get a penalty for non-gentle products
-  overkillPenalty: 2, // - strong actives when skin is mostly clear
-  dryingPenalty: 1.5, // - drying actives on dry skin
+
+const SUMMARY = {
+  clear: 'Your skin looks clear. Keep a simple routine.',
+  mild: 'Some mild breakouts. Anti-acne ingredients can help.',
+  moderate: 'Noticeable breakouts. A dermatologist can help if they last.',
 };
 
-/**
- * @param product  an item from PRODUCTS
- * @param profile  { skinType: 'oily'|'dry'|'normal'|'combination',
- *                   concernProbs: { clear, mild, moderate },
- *                   sensitive: boolean }
- */
-export function scoreProduct(product, profile) {
-  const reasons = [];
-  let score = 0;
-  const type = profile.skinType;
-  const probs = profile.concernProbs || { clear: 1, mild: 0, moderate: 0 };
+export default function ProfileScreen({ navigation }) {
+  const { latest, scans, profile, deleteScan, editProfile } = useApp();
 
-  // 1) Skin type match (combination skin also fits oily/normal products)
-  const typeFits =
-    product.skinTypes.includes(type) ||
-    (type === 'combination' && product.skinTypes.includes('oily'));
-  if (typeFits) {
-    score += WEIGHTS.skinType;
-    reasons.push(`Suits ${type} skin`);
+  if (!latest) {
+    return (
+      <Screen style={{ alignItems: 'center', justifyContent: 'center', padding: space.xl }}>
+        <Ionicons name="person-circle-outline" size={56} color={colors.muted} />
+        <Text style={[type.h2, { marginTop: space.md }]}>No skin profile yet</Text>
+        <Text style={[type.body, { color: colors.muted, textAlign: 'center', marginVertical: space.md }]}>
+          Do a scan to see your results.
+        </Text>
+        <Button title="Start a scan" onPress={() => navigation.navigate('Scan')} />
+        <Pressable onPress={editProfile} style={{ marginTop: space.lg }}>
+          <Text style={[type.small, { color: colors.ink, fontWeight: '600' }]}>Retake Skin Quiz</Text>
+        </Pressable>
+      </Screen>
+    );
   }
 
-  // 2) Concern match, weighted by the model's confidence in each level.
-  //    Divided by sqrt(#levels) so targeted products beat "fits everything" ones.
-  const concernFit =
-    product.concerns.reduce((sum, level) => sum + (probs[level] || 0), 0) /
-    Math.sqrt(product.concerns.length || 1);// neeeded for a fair chance
-  score += WEIGHTS.concern * concernFit; //multiplies the weight by the confidence in the acne level(4)
-  const top = Object.keys(probs).reduce((a, b) => (probs[a] >= probs[b] ? a : b));
-  if (product.concerns.includes(top)) {
-    reasons.push(top === 'clear' ? 'Keeps clear skin balanced' : `Targets ${top} acne`);
-  }
+  const level = latest.concern.label;
 
-  // 3) Acne-fighting ingredients get a boost when the user probably has acne (over 50%)
-  const acneProb = (probs.mild || 0) + (probs.moderate || 0);// total chance of any acne
-  if (product.strength >= 1 && acneProb > 0.5) {
-    score += WEIGHTS.actives * acneProb;
-    reasons.push('Has acne-fighting ingredients');
-  }
+  const confirmDelete = (id) =>
+    Alert.alert('Delete this scan?', 'This removes the result from your history.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => deleteScan(id) },
+    ]);
 
-  // 3) Sensitivity skin: gentle products +1, harsh products -2.5 (avoiding harm matters more)
-  if (profile.sensitive) {
-    if (product.gentle) {
-      score += WEIGHTS.gentleBonus;
-      reasons.push('Gentle for sensitive skin');
-    } else {
-      score -= WEIGHTS.harshPenalty;
-    }
-  }
+  return (
+    <Screen>
+      <ScrollView contentContainerStyle={{ padding: space.lg, paddingBottom: space.xxl }}>
+        {latest.mode === 'demo' && (
+          <Notice tone="warn">Demo mode: rough estimate, not the AI model.</Notice>
+        )}
 
-  // 4) Don't over-treat mostly clear skinvery strong product + mostly clear skin (over 60%) 
-  if (product.strength >= 2 && (probs.clear || 0) > 0.6) score -= WEIGHTS.overkillPenalty;
+        <Card>
+          <View style={[styles.row, { marginBottom: space.sm }]}>
+            <Text style={type.h2}>Acne level</Text>
+            <LevelBadge level={level} />
+          </View>
+          <Text style={type.body}>{SUMMARY[level]}</Text>
+        </Card>
 
-  // 5) Drying actives on dry skin
-  const drying = product.actives.some((a) => DRYING.some((d) => a.toLowerCase().includes(d)));
-  if (type === 'dry' && drying) score -= WEIGHTS.dryingPenalty;
+        <Card>
+          <Text style={type.h3}>Confidence</Text>
+          <Text style={[type.small, { marginBottom: space.sm }]}>
+            {latest.concern.usedQuiz ? 'Photo 70% + quiz 30%' : 'From the photo'}
+          </Text>
+          {CONCERN_LABELS.map((l) => (
+            <ConfidenceBar
+              key={l}
+              label={l}
+              value={latest.concern.probs[l]}
+              color={levelColor[l]}
+              highlight={l === level}
+            />
+          ))}
+        </Card>
 
-  return { score: Math.round(score * 100) / 100, reasons };
-  // Round to 2 decimals and return the score with the reasons
-}
+        <Card>
+          <View style={styles.row}>
+            <Text style={type.h3}>Skin type</Text>
+            <Text style={type.h3}>{cap(latest.skinType.label)}</Text>
+          </View>
+          {latest.skinType.probs ? (
+            <>
+              {Object.keys(latest.skinType.probs).map((l) => (
+                <ConfidenceBar
+                  key={l}
+                  label={l}
+                  value={latest.skinType.probs[l]}
+                  highlight={l === latest.skinType.label}
+                />
+              ))}
+            </>
+          ) : (
+            <Text style={[type.small, { marginTop: 4 }]}>
+              {profile.selfSkinType === 'unsure' ? 'Using “normal” for now.' : 'From your setup answer.'}
+            </Text>
+          )}
+          {profile.sensitive && <Text style={[type.small, { marginTop: space.sm }]}>Sensitive skin</Text>}
+        </Card>
 
-export function recommend(profile, { category = 'All', query = '' } = {}) {
-  const q = query.trim().toLowerCase();//
-  return PRODUCTS.filter((p) => category === 'All' || p.category === category) // keeps chosen category or all if "All" is selected
-    .filter(
-      (p) =>
-        !q ||
-        p.name.toLowerCase().includes(q) ||
-        p.brand.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q) ||
-        p.actives.some((a) => a.toLowerCase().includes(q))
-    )
-    .map((p) => ({ product: p, ...scoreProduct(p, profile) }))//
-    .sort((a, b) => b.score - a.score);// high -low 
-}
+        {level === 'moderate' && (
+          <Notice tone="warn">Painful or lasting breakouts? See a dermatologist.</Notice>
+        )}
 
-export function topPicks(profile) {// the best 
-  return CATEGORIES.map((c) => recommend(profile, { category: c })[0]).filter(
-    (r) => r && r.score >= 4
+        <View style={{ gap: space.sm, marginBottom: space.xl }}>
+          <Button title="See my products" onPress={() => navigation.navigate('Products')} />
+        </View>
+
+        <Text style={[type.h2, { marginBottom: space.md }]}>History</Text>
+        {scans.map((s) => (
+          <View key={s.id} style={styles.historyRow}>
+            <View style={[styles.dot, { backgroundColor: levelColor[s.concern.label] }]} />
+            <View style={{ flex: 1 }}>
+              <Text style={type.body}>{cap(s.concern.label)}</Text>
+              <Text style={type.small}>
+                {fmtDate(s.date)} · {Math.round(s.concern.confidence * 100)}%
+                {s.mode === 'demo' ? ' · demo' : ''}
+              </Text>
+            </View>
+            <Pressable onPress={() => confirmDelete(s.id)} hitSlop={10} accessibilityLabel="Delete scan">
+              <Ionicons name="trash-outline" size={18} color={colors.muted} />
+            </Pressable>
+          </View>
+        ))}
+
+        <Pressable onPress={editProfile} style={{ marginTop: space.xl, alignSelf: 'center' }}>
+          <Text style={[type.small, { color: colors.ink, fontWeight: '600' }]}>Retake Skin Quiz</Text>
+        </Pressable>
+      </ScrollView>
+    </Screen>
   );
 }
 
-        
-    
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    backgroundColor: colors.card,
+    borderRadius: 12,
+    padding: space.md,
+    marginBottom: space.sm,
+  },
+  dot: { width: 12, height: 12, borderRadius: 6 },
+});
