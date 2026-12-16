@@ -1,171 +1,99 @@
-// Products screen: all products ranked by the matching algorithm,
-// with a search box and a filter for each category.
-import React, { useState } from 'react';
-import { FlatList, ScrollView, View, Text, TextInput, StyleSheet, Pressable } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { useApp } from '../state/AppContext';
-import { recommend } from '../logic/matching';
-import { CATEGORIES } from '../data/products';
-import { Chip, Notice, Screen } from '../components/UI';
-import { colors, space, type, radius, cap } from '../theme';
+// Content-based matching: compares the user's skin profile with each
+// product's attributes and returns a score plus human-readable reasons.
+import { PRODUCTS, CATEGORIES } from '../data/products';
 
-// The line above the list that says what the ranking is based on.
-function rankingNote(matchProfile, latest) {
-  const skin = `${cap(matchProfile.skinType)} skin`;
-  if (!latest) return `Ranked for ${skin}. Do a scan for better matches.`;
-  const sensitive = matchProfile.sensitive ? ', sensitive' : '';
-  return `Ranked for ${skin} with ${latest.concern.label} acne${sensitive}.`;
+const DRYING = ['benzoyl peroxide', 'salicylic acid', 'adapalene'];
+
+export const WEIGHTS = {
+  skinType: 3, // product made for this skin type
+  concern: 4, // product targets the predicted acne level (scaled by probability)
+  actives: 1.5, // active ingredients when acne is likely
+  gentleBonus: 1, // sensitive users get a boost for gentle products
+  harshPenalty: 2.5, // - sensitive users get a penalty for non-gentle products
+  overkillPenalty: 2, // - strong actives when skin is mostly clear
+  dryingPenalty: 1.5, // - drying actives on dry skin
+};
+
+/**
+ * @param product  an item from PRODUCTS
+ * @param profile  { skinType: 'oily'|'dry'|'normal'|'combination',
+ *                   concernProbs: { clear, mild, moderate },
+ *                   sensitive: boolean }
+ */
+export function scoreProduct(product, profile) {
+  const reasons = [];
+  let score = 0;
+  const type = profile.skinType;
+  const probs = profile.concernProbs || { clear: 1, mild: 0, moderate: 0 };
+
+  // 1) Skin type match (combination skin also fits oily/normal products)
+  const typeFits =
+    product.skinTypes.includes(type) ||
+    (type === 'combination' && product.skinTypes.includes('oily'));
+  if (typeFits) {
+    score += WEIGHTS.skinType;
+    reasons.push(`Suits ${type} skin`);
+  }
+
+  // 2) Concern match, weighted by the model's confidence in each level.
+  //    Divided by sqrt(#levels) so targeted products beat "fits everything" ones.
+  const concernFit =
+    product.concerns.reduce((sum, level) => sum + (probs[level] || 0), 0) /
+    Math.sqrt(product.concerns.length || 1);// neeeded for a fair chance
+  score += WEIGHTS.concern * concernFit; //multiplies the weight by the confidence in the acne level(4)
+  const top = Object.keys(probs).reduce((a, b) => (probs[a] >= probs[b] ? a : b));
+  if (product.concerns.includes(top)) {
+    reasons.push(top === 'clear' ? 'Keeps clear skin balanced' : `Targets ${top} acne`);
+  }
+
+  // 3) Acne-fighting ingredients get a boost when the user probably has acne (over 50%)
+  const acneProb = (probs.mild || 0) + (probs.moderate || 0);// total chance of any acne
+  if (product.strength >= 1 && acneProb > 0.5) {
+    score += WEIGHTS.actives * acneProb;
+    reasons.push('Has acne-fighting ingredients');
+  }
+
+  // 3) Sensitivity skin: gentle products +1, harsh products -2.5 (avoiding harm matters more)
+  if (profile.sensitive) {
+    if (product.gentle) {
+      score += WEIGHTS.gentleBonus;
+      reasons.push('Gentle for sensitive skin');
+    } else {
+      score -= WEIGHTS.harshPenalty;
+    }
+  }
+
+  // 4) Don't over-treat mostly clear skinvery strong product + mostly clear skin (over 60%) 
+  if (product.strength >= 2 && (probs.clear || 0) > 0.6) score -= WEIGHTS.overkillPenalty;
+
+  // 5) Drying actives on dry skin
+  const drying = product.actives.some((a) => DRYING.some((d) => a.toLowerCase().includes(d)));
+  if (type === 'dry' && drying) score -= WEIGHTS.dryingPenalty;
+
+  return { score: Math.round(score * 100) / 100, reasons };
+  // Round to 2 decimals and return the score with the reasons
 }
 
-// One product in the list, with its reasons and a Save button.
-function ProductCard({ item, rank, saved, onSave }) {
-  const { product: p, reasons } = item;
-  return (
-    <View style={styles.card}>
-      <View style={styles.cardTop}>
-        <View style={{ flex: 1 }}>
-          <Text style={type.small}>
-            {p.brand} · {p.category} · {p.price}
-          </Text>
-          <Text style={[type.h3, { marginTop: 2 }]}>{p.name}</Text>
-        </View>
-        {rank < 3 && (
-          <View style={styles.match}>
-            <Text style={styles.matchText}>Top match</Text>
-          </View>
-        )}
-      </View>
-      <Text style={[type.body, { color: colors.muted, marginTop: space.sm }]}>{p.blurb}</Text>
-      {p.actives.length > 0 && (
-        <Text style={[type.small, { marginTop: space.sm }]}>Key ingredients: {p.actives.join(', ')}</Text>
-      )}
-      {reasons.length > 0 && (
-        <View style={styles.reasons}>
-          {reasons.map((r) => (
-            <View key={r} style={styles.reason}>
-              <Ionicons name="checkmark-circle" size={14} color={colors.sage} />
-              <Text style={styles.reasonText}>{r}</Text>
-            </View>
-          ))}
-        </View>
-      )}
-      <Pressable
-        onPress={() => onSave(p.id)}
-        disabled={saved}
-        style={[styles.save, saved && { backgroundColor: colors.sageSoft }]}
-        accessibilityRole="button"
-      >
-        <Ionicons name={saved ? 'checkmark' : 'add'} size={16} color={saved ? colors.sage : colors.accent} />
-        <Text style={[styles.saveText, saved && { color: colors.sage }]}>
-          {saved ? 'In My Routine' : `Save to My Routine (${p.slots.join(' + ')})`}
-        </Text>
-      </Pressable>
-    </View>
+export function recommend(profile, { category = 'All', query = '' } = {}) {
+  const q = query.trim().toLowerCase();//
+  return PRODUCTS.filter((p) => category === 'All' || p.category === category) // keeps chosen category or all if "All" is selected
+    .filter(
+      (p) =>
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.brand.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        p.actives.some((a) => a.toLowerCase().includes(q))
+    )
+    .map((p) => ({ product: p, ...scoreProduct(p, profile) }))//
+    .sort((a, b) => b.score - a.score);// high -low 
+}
+
+export function topPicks(profile) {// the best 
+  return CATEGORIES.map((c) => recommend(profile, { category: c })[0]).filter(
+    (r) => r && r.score >= 4
   );
 }
 
-export default function ProductsScreen() {
-  const { matchProfile, latest, isSaved, saveToRoutine } = useApp();
-  const [category, setCategory] = useState('All');
-  const [query, setQuery] = useState('');
-
-  // Score and rank every product for this user (only 25, so this is instant).
-  const results = recommend(matchProfile, { category, query });
-
-  const header = (
-    <View>
-      <Text style={[type.small, { marginBottom: space.md }]}>
-        {rankingNote(matchProfile, latest)}
-      </Text>
-      <View style={styles.search}>
-        <Ionicons name="search" size={18} color={colors.muted} />
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Search products, brands, ingredients"
-          placeholderTextColor={colors.muted}
-          style={styles.searchInput}
-          returnKeyType="search"
-          clearButtonMode="while-editing"
-        />
-      </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: space.md }}>
-        {['All', ...CATEGORIES].map((c) => (
-          <Chip key={c} label={c} active={category === c} onPress={() => setCategory(c)} />
-        ))}
-      </ScrollView>
-    </View>
-  );
-
-  return (
-    <Screen>
-      <FlatList
-        data={results}
-        keyExtractor={(r) => r.product.id}
-        contentContainerStyle={{ padding: space.lg, paddingBottom: space.xxl }}
-        ListHeaderComponent={header}
-        keyboardShouldPersistTaps="handled"
-        renderItem={({ item, index }) => (
-          <ProductCard
-            item={item}
-            rank={index}
-            saved={isSaved(item.product.id)}
-            onSave={saveToRoutine}
-          />
-        )}
-        ListEmptyComponent={<Text style={[type.body, { color: colors.muted }]}>No products match "{query}".</Text>}
-        ListFooterComponent={
-          <Notice>Suggestions are general information, not medical advice. Patch-test new products.</Notice>
-        }
-      />
-    </Screen>
-  );
-}
-
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: colors.card,
-    borderRadius: radius.md,
-    padding: space.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: space.md,
-  },
-  cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
-  match: { backgroundColor: colors.accentSoft, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 3 },
-  matchText: { color: colors.accent, fontSize: 12, fontWeight: '700' },
-  reasons: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: space.sm },
-  reason: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: colors.sageSoft,
-    borderRadius: radius.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  reasonText: { fontSize: 12, color: colors.ink },
-  save: {
-    marginTop: space.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: colors.accentSoft,
-    borderRadius: radius.pill,
-    paddingVertical: 10,
-  },
-  saveText: { color: colors.accent, fontWeight: '600', fontSize: 14 },
-  search: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.pill,
-    paddingHorizontal: space.md,
-    marginBottom: space.md,
-  },
-  searchInput: { flex: 1, paddingVertical: 10, fontSize: 15, color: colors.ink },
-});
+        
+    
