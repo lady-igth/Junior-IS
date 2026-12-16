@@ -1,148 +1,145 @@
-// Profile screen: shows the latest skin profile (acne level + skin type)
-// with confidence bars and scan history.
-import React from 'react';
-import { ScrollView, View, Text, StyleSheet, Pressable, Alert } from 'react-native';
+// Products screen: all products ranked by the matching algorithm,
+// with a search box and a filter for each category.
+import React, { useState } from 'react';
+import { FlatList, ScrollView, View, Text, TextInput, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../state/AppContext';
-import { Button, Card, ConfidenceBar, LevelBadge, Notice, Screen } from '../components/UI';
-import { CONCERN_LABELS } from '../ml/config';
-import { colors, space, type, levelColor, cap } from '../theme';
+import { recommend } from '../logic/matching';
+import { CATEGORIES } from '../data/products';
+import { Chip, Screen } from '../components/UI';
+import { colors, space, type, radius, cap } from '../theme';
 
-const fmtDate = (iso) =>
-  new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+// The line above the list that says what the ranking is based on.
+function rankingNote(matchProfile, latest) {
+  const skin = `${cap(matchProfile.skinType)} skin`;
+  if (!latest) return `For ${skin}`;
+  const sensitive = matchProfile.sensitive ? ' · sensitive' : '';
+  return `For ${skin} · ${latest.concern.label} acne${sensitive}`;
+}
 
+// One product in the list, with its reasons and a Save button.
+function ProductCard({ item, rank, saved, onSave }) {
+  const { product: p, reasons } = item;
+  return (
+    <View style={styles.card}>
+      <View style={styles.cardTop}>
+        <View style={{ flex: 1 }}>
+          <Text style={type.small}>
+            {p.brand} · {p.price}
+          </Text>
+          <Text style={[type.h3, { marginTop: 2 }]}>{p.name}</Text>
+        </View>
+        {rank < 3 && (
+          <View style={styles.match}>
+            <Text style={styles.matchText}>Top</Text>
+          </View>
+        )}
+      </View>
+      {reasons.length > 0 && (
+        <Text style={[type.small, { marginTop: space.sm }]}>{reasons.join(' · ')}</Text>
+      )}
+      <Pressable
+        onPress={() => onSave(p.id)}
+        disabled={saved}
+        style={styles.save}
+        accessibilityRole="button"
+      >
+        <Ionicons name={saved ? 'checkmark' : 'add'} size={16} color={saved ? colors.muted : colors.accent} />
+        <Text style={[styles.saveText, saved && { color: colors.muted }]}>{saved ? 'Saved' : 'Save'}</Text>
+      </Pressable>
+    </View>
+  );
+}
 
-const SUMMARY = {
-  clear: 'Your skin looks clear. Keep a simple routine.',
-  mild: 'Some mild breakouts. Anti-acne ingredients can help.',
-  moderate: 'Noticeable breakouts. A dermatologist can help if they last.',
-};
+export default function ProductsScreen() {
+  const { matchProfile, latest, isSaved, saveToRoutine } = useApp();
+  const [category, setCategory] = useState('All');
+  const [query, setQuery] = useState('');
 
-export default function ProfileScreen({ navigation }) {
-  const { latest, scans, profile, deleteScan, editProfile } = useApp();
+  // Score and rank every product for this user (only 25, so this is instant).
+  const results = recommend(matchProfile, { category, query });
 
-  if (!latest) {
-    return (
-      <Screen style={{ alignItems: 'center', justifyContent: 'center', padding: space.xl }}>
-        <Ionicons name="person-circle-outline" size={56} color={colors.muted} />
-        <Text style={[type.h2, { marginTop: space.md }]}>No skin profile yet</Text>
-        <Text style={[type.body, { color: colors.muted, textAlign: 'center', marginVertical: space.md }]}>
-          Do a scan to see your results.
-        </Text>
-        <Button title="Start a scan" onPress={() => navigation.navigate('Scan')} />
-        <Pressable onPress={editProfile} style={{ marginTop: space.lg }}>
-          <Text style={[type.small, { color: colors.ink, fontWeight: '600' }]}>Retake Skin Quiz</Text>
-        </Pressable>
-      </Screen>
-    );
-  }
-
-  const level = latest.concern.label;
-
-  const confirmDelete = (id) =>
-    Alert.alert('Delete this scan?', 'This removes the result from your history.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => deleteScan(id) },
-    ]);
+  const header = (
+    <View>
+      <Text style={[type.small, { marginBottom: space.md }]}>
+        {rankingNote(matchProfile, latest)}
+      </Text>
+      <View style={styles.search}>
+        <Ionicons name="search" size={18} color={colors.muted} />
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search"
+          placeholderTextColor={colors.muted}
+          style={styles.searchInput}
+          returnKeyType="search"
+          clearButtonMode="while-editing"
+        />
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: space.md }}>
+        {['All', ...CATEGORIES].map((c) => (
+          <Chip key={c} label={c} active={category === c} onPress={() => setCategory(c)} />
+        ))}
+      </ScrollView>
+    </View>
+  );
 
   return (
     <Screen>
-      <ScrollView contentContainerStyle={{ padding: space.lg, paddingBottom: space.xxl }}>
-        {latest.mode === 'demo' && (
-          <Notice tone="warn">Demo mode: rough estimate, not the AI model.</Notice>
+      <FlatList
+        data={results}
+        keyExtractor={(r) => r.product.id}
+        contentContainerStyle={{ padding: space.lg, paddingBottom: space.xxl }}
+        ListHeaderComponent={header}
+        keyboardShouldPersistTaps="handled"
+        renderItem={({ item, index }) => (
+          <ProductCard
+            item={item}
+            rank={index}
+            saved={isSaved(item.product.id)}
+            onSave={saveToRoutine}
+          />
         )}
-
-        <Card>
-          <View style={[styles.row, { marginBottom: space.sm }]}>
-            <Text style={type.h2}>Acne level</Text>
-            <LevelBadge level={level} />
-          </View>
-          <Text style={type.body}>{SUMMARY[level]}</Text>
-        </Card>
-
-        <Card>
-          <Text style={type.h3}>Confidence</Text>
-          <Text style={[type.small, { marginBottom: space.sm }]}>
-            {latest.concern.usedQuiz ? 'Photo 70% + quiz 30%' : 'From the photo'}
-          </Text>
-          {CONCERN_LABELS.map((l) => (
-            <ConfidenceBar
-              key={l}
-              label={l}
-              value={latest.concern.probs[l]}
-              color={levelColor[l]}
-              highlight={l === level}
-            />
-          ))}
-        </Card>
-
-        <Card>
-          <View style={styles.row}>
-            <Text style={type.h3}>Skin type</Text>
-            <Text style={type.h3}>{cap(latest.skinType.label)}</Text>
-          </View>
-          {latest.skinType.probs ? (
-            <>
-              {Object.keys(latest.skinType.probs).map((l) => (
-                <ConfidenceBar
-                  key={l}
-                  label={l}
-                  value={latest.skinType.probs[l]}
-                  highlight={l === latest.skinType.label}
-                />
-              ))}
-            </>
-          ) : (
-            <Text style={[type.small, { marginTop: 4 }]}>
-              {profile.selfSkinType === 'unsure' ? 'Using “normal” for now.' : 'From your setup answer.'}
-            </Text>
-          )}
-          {profile.sensitive && <Text style={[type.small, { marginTop: space.sm }]}>Sensitive skin</Text>}
-        </Card>
-
-        {level === 'moderate' && (
-          <Notice tone="warn">Painful or lasting breakouts? See a dermatologist.</Notice>
-        )}
-
-        <View style={{ gap: space.sm, marginBottom: space.xl }}>
-          <Button title="See my products" onPress={() => navigation.navigate('Products')} />
-        </View>
-
-        <Text style={[type.h2, { marginBottom: space.md }]}>History</Text>
-        {scans.map((s) => (
-          <View key={s.id} style={styles.historyRow}>
-            <View style={[styles.dot, { backgroundColor: levelColor[s.concern.label] }]} />
-            <View style={{ flex: 1 }}>
-              <Text style={type.body}>{cap(s.concern.label)}</Text>
-              <Text style={type.small}>
-                {fmtDate(s.date)} · {Math.round(s.concern.confidence * 100)}%
-                {s.mode === 'demo' ? ' · demo' : ''}
-              </Text>
-            </View>
-            <Pressable onPress={() => confirmDelete(s.id)} hitSlop={10} accessibilityLabel="Delete scan">
-              <Ionicons name="trash-outline" size={18} color={colors.muted} />
-            </Pressable>
-          </View>
-        ))}
-
-        <Pressable onPress={editProfile} style={{ marginTop: space.xl, alignSelf: 'center' }}>
-          <Text style={[type.small, { color: colors.ink, fontWeight: '600' }]}>Retake Skin Quiz</Text>
-        </Pressable>
-      </ScrollView>
+        ListEmptyComponent={<Text style={[type.body, { color: colors.muted }]}>No products match "{query}".</Text>}
+        ListFooterComponent={
+          <Text style={[type.small, { textAlign: 'center' }]}>Not medical advice. Patch-test new products.</Text>
+        }
+      />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  historyRow: {
+  card: {
+    backgroundColor: colors.card,
+    borderRadius: radius.md,
+    padding: space.lg,
+    marginBottom: space.md,
+  },
+  cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
+  match: { backgroundColor: colors.bg, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 3 },
+  matchText: { color: colors.accent, fontSize: 12, fontWeight: '700' },
+  save: {
+    marginTop: space.md,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.md,
-    backgroundColor: colors.card,
-    borderRadius: 12,
-    padding: space.md,
-    marginBottom: space.sm,
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.bg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingVertical: 10,
   },
-  dot: { width: 12, height: 12, borderRadius: 6 },
+  saveText: { color: colors.accent, fontWeight: '600', fontSize: 14 },
+  search: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    backgroundColor: colors.card,
+    borderRadius: radius.md,
+    paddingHorizontal: space.md,
+    marginBottom: space.md,
+  },
+  searchInput: { flex: 1, paddingVertical: 10, fontSize: 15, color: colors.ink },
 });
